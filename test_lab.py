@@ -7,6 +7,7 @@ from pathlib import Path
 
 from httpx import ASGITransport, AsyncClient
 
+from database import engine
 from logging_config import LOGGER, configure_logging, log_event
 from main import app, pool
 
@@ -57,6 +58,15 @@ class LabTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {"process": "running"})
+
+    async def test_database_endpoint_explains_missing_local_configuration(self):
+        if engine is not None:
+            self.skipTest("PostgreSQL credentials are configured")
+
+        response = await self.client.get("/database/health")
+
+        self.assertEqual(response.status_code, 503)
+        self.assertIn(".env.example", response.json()["detail"])
 
 
 class LoggingMiddlewareTests(unittest.IsolatedAsyncioTestCase):

@@ -1,0 +1,6 @@
+aws_region = "ap-south-1"
+name       = "incidentiq-demo"
+vpc_id     = "vpc-REPLACE_ME"
+subnet_id  = "subnet-REPLACE_ME"
+repository = "https://github.com/OWNER/IncidentIQ_AI.git"
+# Review the instance size against your budget before applying.

@@ -1,0 +1,4 @@
+-- Run both statements as a PostgreSQL administrator, one statement at a time.
+-- Use the same local-only password in this file and in .env.
+-- CREATE ROLE incidentiq_app WITH LOGIN PASSWORD 'Cloudinfra@1$';
+-- CREATE DATABASE incidentiq_dev OWNER incidentiq_app;

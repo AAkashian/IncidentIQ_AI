@@ -1,0 +1,170 @@
+services:
+  api:
+    image: ${INCIDENTIQ_IMAGE:-incidentiq:local}
+    build: .
+    container_name: incidentiq-api
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      qdrant:
+        condition: service_started
+    environment:
+      DB_NAME: ${DB_NAME:-incidentiq_dev}
+      DB_USER: ${DB_USER:-incidentiq_app}
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_POOL_SIZE: ${DB_POOL_SIZE:-4}
+      DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-2}
+      DATABASE_URL: ""
+      INCIDENTIQ_STATE_DIR: /app/state
+      INCIDENTIQ_INCIDENT_DB: /app/state/incidents.sqlite3
+      INCIDENTIQ_CHECKPOINT_DB: /app/state/workflow-checkpoints.sqlite3
+      INCIDENTIQ_CHECKPOINT_BACKEND: ${INCIDENTIQ_CHECKPOINT_BACKEND:-sqlite}
+      INCIDENTIQ_CHECKPOINT_DB_URL: ${INCIDENTIQ_CHECKPOINT_DB_URL:-}
+      INCIDENTIQ_KNOWLEDGE_DIR: /app/knowledge
+      INCIDENTIQ_PROMETHEUS_URL: http://prometheus:9090
+      REDIS_URL: redis://redis:6379/0
+      QDRANT_URL: http://qdrant:6333
+      INCIDENTIQ_AUTH_ENABLED: ${INCIDENTIQ_AUTH_ENABLED:-0}
+      INCIDENTIQ_JWT_SECRET: ${INCIDENTIQ_JWT_SECRET:-replace-with-a-random-secret-at-least-32-chars}
+      INCIDENTIQ_USERS_JSON: ${INCIDENTIQ_USERS_JSON:-}
+      INCIDENTIQ_RATE_LIMIT_PER_MINUTE: ${INCIDENTIQ_RATE_LIMIT_PER_MINUTE:-120}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      INCIDENTIQ_LLM_MODEL: ${INCIDENTIQ_LLM_MODEL:-gemini/gemini-3.8-flash}
+      INCIDENTIQ_LLM_FALLBACK_MODEL: ${INCIDENTIQ_LLM_FALLBACK_MODEL:-}
+      INCIDENTIQ_USE_LLM_PLANNER: ${INCIDENTIQ_USE_LLM_PLANNER:-0}
+      INCIDENTIQ_ADK_MODEL: ${INCIDENTIQ_ADK_MODEL:-gemini-3.8-flash}
+      INCIDENTIQ_ADK_SESSION_DB_URL: ${INCIDENTIQ_ADK_SESSION_DB_URL:-sqlite+aiosqlite:///./state/adk-sessions.sqlite3}
+      INCIDENTIQ_SPECIALIST_BACKEND: ${INCIDENTIQ_SPECIALIST_BACKEND:-local}
+      INCIDENTIQ_AGENT_TIMEOUT_SECONDS: ${INCIDENTIQ_AGENT_TIMEOUT_SECONDS:-25}
+      INCIDENTIQ_A2A_LOG_URL: ${INCIDENTIQ_A2A_LOG_URL:-}
+      INCIDENTIQ_A2A_DATABASE_URL: ${INCIDENTIQ_A2A_DATABASE_URL:-}
+      INCIDENTIQ_A2A_GITHUB_URL: ${INCIDENTIQ_A2A_GITHUB_URL:-}
+      INCIDENTIQ_A2A_MONITORING_URL: ${INCIDENTIQ_A2A_MONITORING_URL:-}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      INCIDENTIQ_GITHUB_REPOSITORY: ${INCIDENTIQ_GITHUB_REPOSITORY:-}
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+      LANGFUSE_BASE_URL: ${LANGFUSE_BASE_URL:-https://cloud.langfuse.com}
+      INCIDENTIQ_ENABLE_LLM_JUDGE: ${INCIDENTIQ_ENABLE_LLM_JUDGE:-0}
+    ports:
+      - "127.0.0.1:${INCIDENTIQ_API_PORT:-8000}:8000"
+    volumes:
+      - incidentiq-state:/app/state
+      - ./logs:/app/logs
+      - ./knowledge:/app/knowledge:ro
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health').read()\""]
+      interval: 20s
+      timeout: 4s
+      retries: 5
+      start_period: 45s
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:17-alpine
+    container_name: incidentiq-postgres
+    environment:
+      POSTGRES_DB: ${DB_NAME:-incidentiq_dev}
+      POSTGRES_USER: ${DB_USER:-incidentiq_app}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-incidentiq_app} -d ${DB_NAME:-incidentiq_dev}"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    container_name: incidentiq-redis
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  qdrant:
+    image: qdrant/qdrant:v1.16.0
+    container_name: incidentiq-qdrant
+    ports:
+      - "127.0.0.1:6333:6333"
+    volumes:
+      - qdrant-data:/qdrant/storage
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    container_name: incidentiq-prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:13.4.0
+    container_name: incidentiq-grafana
+    depends_on:
+      prometheus:
+        condition: service_started
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-incidentiq-local-only}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: incidentiq-caddy
+    profiles: ["edge"]
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      CADDY_DOMAIN: ${CADDY_DOMAIN:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/aws/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    restart: unless-stopped
+
+volumes:
+  incidentiq-state:
+  postgres-data:
+  redis-data:
+  qdrant-data:
+  prometheus-data:
+  grafana-data:
+  caddy-data:
+  caddy-config:
